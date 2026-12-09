@@ -4,6 +4,19 @@
 
 基于 **UNI-T UT61E+ USB HID 协议** 开发的跨平台（Windows / Linux / macOS）芯片引脚对地阻值与上电电压批量记录软件，支持 **简体中文 / English** 实时切换。
 
+## 界面效果预览
+
+| 主工作台（中文界面 · 24C02 实测示例） | 封装选择与实时排脚预览 |
+|:---:|:---:|
+| ![主工作台中文界面](docs/images/workbench-zh.png) | ![封装配置与矢量示例图](docs/images/package-dialog-zh.png) |
+
+<details>
+<summary>English UI Preview（支持顶栏一键实时切换中英文）</summary>
+
+![English Workbench](docs/images/workbench-en.png)
+
+</details>
+
 ## 核心特性
 
 - **多芯片 USB 桥接直连**：兼容市面上常见的 UT61E+ USB 通信芯片：**Silicon Labs CP2110 (`10C4:EA80`)**、**WCH CH9329 / UT-D09 (`1A86:E429`)**、**WCH CH9325 (`1A86:E008`)**。

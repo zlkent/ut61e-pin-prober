@@ -7,8 +7,59 @@ mod worker;
 use app::Ut61eApp;
 use eframe::egui;
 use egui::{Color32, Rounding, Stroke, Vec2};
+use std::path::PathBuf;
 use ut61e_core::i18n::{Language, tr};
 use ut61e_core::storage::load_app_config;
+
+#[derive(Debug, Clone, Default)]
+pub struct LaunchOptions {
+    pub session_path: Option<PathBuf>,
+    pub lang_override: Option<Language>,
+    pub auto_mock: bool,
+    pub mock_ohm: Option<f64>,
+    pub open_dialog: Option<String>,
+    pub screenshot_bmp: Option<PathBuf>,
+}
+
+fn parse_launch_options() -> LaunchOptions {
+    let mut opts = LaunchOptions::default();
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--mock" => opts.auto_mock = true,
+            "--lang" => {
+                if let Some(val) = args.next() {
+                    opts.lang_override = Language::from_code(&val);
+                }
+            }
+            s if s.starts_with("--lang=") => {
+                opts.lang_override = Language::from_code(&s["--lang=".len()..]);
+            }
+            s if !s.starts_with('-') && opts.session_path.is_none() => {
+                opts.session_path = Some(PathBuf::from(s));
+            }
+            _ => {}
+        }
+    }
+    if let Ok(v) = std::env::var("UT61E_MOCK_OHM") {
+        if let Ok(ohms) = v.trim().parse::<f64>() {
+            opts.mock_ohm = Some(ohms);
+        }
+    }
+    if let Ok(dlg) = std::env::var("UT61E_OPEN_DIALOG") {
+        let trimmed = dlg.trim();
+        if !trimmed.is_empty() {
+            opts.open_dialog = Some(trimmed.to_string());
+        }
+    }
+    if let Ok(bmp) = std::env::var("UT61E_SCREENSHOT_BMP") {
+        let trimmed = bmp.trim();
+        if !trimmed.is_empty() {
+            opts.screenshot_bmp = Some(PathBuf::from(trimmed));
+        }
+    }
+    opts
+}
 
 fn setup_cjk_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -119,7 +170,9 @@ pub fn window_title_for_lang(lang: Language) -> &'static str {
 
 fn main() -> eframe::Result<()> {
     let initial_cfg = load_app_config();
-    let title = window_title_for_lang(initial_cfg.language);
+    let launch = parse_launch_options();
+    let title_lang = launch.lang_override.unwrap_or(initial_cfg.language);
+    let title = window_title_for_lang(title_lang);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(title)
@@ -131,10 +184,10 @@ fn main() -> eframe::Result<()> {
     eframe::run_native(
         "ut61e-pin-prober",
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             setup_cjk_fonts(&cc.egui_ctx);
             setup_theme(&cc.egui_ctx);
-            Ok(Box::new(Ut61eApp::new(cc)))
+            Ok(Box::new(Ut61eApp::new(cc, launch)))
         }),
     )
 }

@@ -4,6 +4,19 @@ English | [简体中文](README.md)
 
 Cross-platform (Windows / Linux / macOS) batch IC pin resistance and powered voltage logger built on the **UNI-T UT61E+ USB HID protocol**, with live **English / 简体中文** UI & CLI switching.
 
+## Screenshots
+
+| Main Workbench (English · 24C02 Example) | Package Setup & Live Pin-Order Preview |
+|:---:|:---:|
+| ![English Workbench](docs/images/workbench-en.png) | ![Package Setup Dialog](docs/images/package-dialog-en.png) |
+
+<details>
+<summary>简体中文界面预览 (Live language switcher in top bar)</summary>
+
+![Chinese Workbench](docs/images/workbench-zh.png)
+
+</details>
+
 ## Key Features
 
 - **Multi-Bridge USB Auto-Detection**: Supports **Silicon Labs CP2110 (`10C4:EA80`)**, **WCH CH9329 / UT-D09 (`1A86:E429`)**, and **WCH CH9325 (`1A86:E008`)** cables with automatic frame-recovery and reconnect.

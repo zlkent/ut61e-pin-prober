@@ -56,19 +56,58 @@ pub struct Ut61eApp {
     // 模拟模式输入值
     mock_ohm_val: f64,
     mock_volt_val: f64,
+
+    // 自动截图导出（仅设置 UT61E_SCREENSHOT_BMP 环境变量时启用）
+    screenshot_bmp: Option<PathBuf>,
+    screenshot_frames: u32,
+    screenshot_requested: bool,
+    expect_mock_reading: bool,
 }
 
 impl Ut61eApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let app_config = load_app_config();
-        let chip_draft = ChipConfig::default_for_lang(app_config.language);
-        let session = ChipSession::new(chip_draft.clone(), app_config.calibration.clone());
+    pub fn new(cc: &eframe::CreationContext<'_>, launch: crate::LaunchOptions) -> Self {
+        let mut app_config = load_app_config();
+        if let Some(lang) = launch.lang_override {
+            app_config.language = lang;
+        }
+        let mut chip_draft = ChipConfig::default_for_lang(app_config.language);
+        let mut session = ChipSession::new(chip_draft.clone(), app_config.calibration.clone());
+        let mut session_path = None;
+        if let Some(path) = launch.session_path {
+            if let Ok(loaded) = load_session_json(&path) {
+                chip_draft = loaded.chip.clone();
+                session = loaded;
+                session_path = Some(path);
+            }
+        }
         let mut fsm = ProbeFsm::new(&chip_draft, app_config.fsm_config.clone(), TargetPass::Auto);
         fsm.language = app_config.language;
+        if session_path.is_some() {
+            if let Some(target_pin) = session
+                .chip
+                .ordered_pins()
+                .into_iter()
+                .find(|&p| {
+                    session
+                        .pin(p)
+                        .is_some_and(|r| r.resistance.is_none() || r.voltage.is_none())
+                })
+            {
+                fsm.jump_to_pin(target_pin);
+            }
+        }
         let manual_cal_input = format!("{:.3}", app_config.calibration.lead_resistance_ohms);
+        let worker = MeterWorker::spawn(cc.egui_ctx.clone());
+        if launch.auto_mock {
+            worker.send(WorkerCmd::ConnectMock);
+            if let Some(ohms) = launch.mock_ohm {
+                worker.send(WorkerCmd::SetMockOhm(ohms));
+            }
+        }
+        let show_chip_dialog = launch.open_dialog.as_deref() == Some("package");
 
         Self {
-            worker: MeterWorker::spawn(cc.egui_ctx.clone()),
+            worker,
             connected_label: None,
             is_mock: false,
             latest_measurement: None,
@@ -78,7 +117,7 @@ impl Ut61eApp {
             chip_draft,
             pin_count_error: None,
             session,
-            session_path: None,
+            session_path,
             fsm,
             cal_collector: None,
             cal_progress: None,
@@ -88,15 +127,19 @@ impl Ut61eApp {
             good_ref_path: None,
             ohm_tol_pct: 20.0,
             volt_tol_pct: 10.0,
-            show_chip_dialog: false,
+            show_chip_dialog,
             show_cal_dialog: false,
             show_settings_dialog: false,
             show_rename_dialog: false,
             rename_focus_pending: false,
             rename_name: String::new(),
             rename_designator: String::new(),
-            mock_ohm_val: 1200.32,
+            mock_ohm_val: launch.mock_ohm.unwrap_or(1200.32),
             mock_volt_val: 3.302,
+            screenshot_bmp: launch.screenshot_bmp,
+            screenshot_frames: 0,
+            screenshot_requested: false,
+            expect_mock_reading: launch.auto_mock,
         }
     }
 
@@ -934,7 +977,7 @@ impl Ut61eApp {
                         });
 
                         ui.add_space(2.0);
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             for pass in [
                                 TargetPass::Auto,
                                 TargetPass::ResistanceOnly,
@@ -958,10 +1001,10 @@ impl Ut61eApp {
                                 self.fsm.step_next();
                             }
                             if ui
-                                .button(tr(lang, "记此脚(空格)", "Capture (Space)"))
+                                .button(tr(lang, "记此脚", "Capture"))
                                 .on_hover_text(tr(
                                     lang,
-                                    "强制记录当前读数并切下一脚 (Space)",
+                                    "强制记录当前读数并切下一脚 (空格键)",
                                     "Force capture current reading & advance (Space)",
                                 ))
                                 .clicked()
@@ -1113,7 +1156,7 @@ impl Ut61eApp {
 
                         ui.add(
                             egui::TextEdit::singleline(&mut self.session.pins[idx].label)
-                                .desired_width(54.0),
+                                .desired_width(58.0),
                         );
 
                         let r_txt = self.session.pins[idx]
@@ -1785,8 +1828,8 @@ impl eframe::App for Ut61eApp {
 
         // 2. 右侧聚焦引脚数据明细表
         egui::SidePanel::right("right_panel")
-            .default_width(380.0)
-            .min_width(310.0)
+            .default_width(420.0)
+            .min_width(330.0)
             .show(ctx, |ui| {
                 ui.add_space(6.0);
                 self.draw_right_panel(ui);
@@ -1870,10 +1913,86 @@ impl eframe::App for Ut61eApp {
         self.draw_calibration_dialog(ctx);
         self.draw_settings_dialog(ctx);
         self.draw_rename_dialog(ctx);
+
+        // 5. 自动截图钩子（仅当 UT61E_SCREENSHOT_BMP 环境变量存在时运行）
+        if let Some(bmp_path) = self.screenshot_bmp.clone() {
+            let captured = ctx.input(|i| {
+                i.events.iter().find_map(|ev| match ev {
+                    egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(img) = captured {
+                let _ = save_color_image_bmp(&bmp_path, &img);
+                self.screenshot_bmp = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            } else {
+                self.screenshot_frames += 1;
+                if !self.screenshot_requested
+                    && self.screenshot_frames >= 12
+                    && (!self.expect_mock_reading || self.latest_measurement.is_some())
+                {
+                    self.screenshot_requested = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
+                }
+                ctx.request_repaint();
+            }
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.worker.send(WorkerCmd::Shutdown);
         self.save_config_quiet();
     }
+}
+
+fn save_color_image_bmp(path: &std::path::Path, img: &egui::ColorImage) -> std::io::Result<()> {
+    let w = img.width();
+    let h = img.height();
+    if w == 0 || h == 0 {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let row_stride = (w * 3 + 3) & !3;
+    let pixel_bytes = row_stride * h;
+    let file_size = (54 + pixel_bytes) as u32;
+
+    let mut out = Vec::with_capacity(file_size as usize);
+    // BITMAPFILEHEADER (14 bytes)
+    out.extend_from_slice(b"BM");
+    out.extend_from_slice(&file_size.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    out.extend_from_slice(&54u32.to_le_bytes());
+    // BITMAPINFOHEADER (40 bytes)
+    out.extend_from_slice(&40u32.to_le_bytes());
+    out.extend_from_slice(&(w as i32).to_le_bytes());
+    out.extend_from_slice(&(h as i32).to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&24u16.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&(pixel_bytes as u32).to_le_bytes());
+    out.extend_from_slice(&2835i32.to_le_bytes());
+    out.extend_from_slice(&2835i32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+    out.extend_from_slice(&0u32.to_le_bytes());
+
+    let pad = row_stride - w * 3;
+    for y in (0..h).rev() {
+        let row_start = y * w;
+        for x in 0..w {
+            let c = img.pixels[row_start + x];
+            out.push(c.b());
+            out.push(c.g());
+            out.push(c.r());
+        }
+        for _ in 0..pad {
+            out.push(0);
+        }
+    }
+    std::fs::write(path, out)
 }
