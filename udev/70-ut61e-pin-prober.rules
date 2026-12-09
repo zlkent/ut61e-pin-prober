@@ -1,0 +1,16 @@
+# UNI-T UT61E+ USB HID udev rules for non-root Linux access
+# Install:
+#   sudo cp udev/70-ut61e-pin-prober.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+
+# Silicon Labs CP2110 HID-to-UART (10C4:EA80)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea80", MODE="0666", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="10c4", ATTRS{idProduct}=="ea80", MODE="0666", TAG+="uaccess"
+
+# WCH CH9329 HID-to-UART / UT-D09 (1A86:E429)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="e429", MODE="0666", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="e429", MODE="0666", TAG+="uaccess"
+
+# WCH CH9325 HID-to-UART (1A86:E008)
+SUBSYSTEM=="usb", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="e008", MODE="0666", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="e008", MODE="0666", TAG+="uaccess"

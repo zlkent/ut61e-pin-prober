@@ -1,0 +1,18 @@
+[package]
+name = "ut61e-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "ut61e-cli"
+path = "src/main.rs"
+
+[dependencies]
+ut61e-core = { path = "../ut61e-core" }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true

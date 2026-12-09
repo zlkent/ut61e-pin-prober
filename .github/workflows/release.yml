@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag label (leave empty to build artifacts only)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Package (${{ matrix.asset_os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            asset_os: windows-x86_64
+            ext: ".exe"
+            archive_ext: zip
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            asset_os: linux-x86_64
+            ext: ""
+            archive_ext: tar.gz
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset_os: macos-aarch64
+            ext: ""
+            archive_ext: tar.gz
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            asset_os: macos-x86_64
+            ext: ""
+            archive_ext: tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain & target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config \
+            libudev-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libfontconfig1-dev
+
+      - name: Run core tests (native target)
+        if: matrix.target != 'x86_64-apple-darwin'
+        run: cargo test --workspace --locked
+
+      - name: Build release binaries
+        run: cargo build --release --locked --target ${{ matrix.target }} -p ut61e-gui -p ut61e-cli
+
+      - name: Stage & archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $tag = "${{ inputs.tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag)) { $tag = "${{ github.ref_name }}" }
+          $dirName = "ut61e-pin-prober-$tag-${{ matrix.asset_os }}"
+          New-Item -ItemType Directory -Force -Path "dist/$dirName" | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/ut61e-gui.exe" "dist/$dirName/"
+          Copy-Item "target/${{ matrix.target }}/release/ut61e-cli.exe" "dist/$dirName/"
+          Copy-Item "README.md", "README_EN.md", "LICENSE" "dist/$dirName/"
+          Compress-Archive -Path "dist/$dirName" -DestinationPath "dist/$dirName.zip" -Force
+
+      - name: Stage & archive (Linux / macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ inputs.tag }}"
+          if [ -z "$TAG" ]; then TAG="${{ github.ref_name }}"; fi
+          DIR_NAME="ut61e-pin-prober-${TAG}-${{ matrix.asset_os }}"
+          mkdir -p "dist/${DIR_NAME}"
+          cp "target/${{ matrix.target }}/release/ut61e-gui" "dist/${DIR_NAME}/"
+          cp "target/${{ matrix.target }}/release/ut61e-cli" "dist/${DIR_NAME}/"
+          chmod +x "dist/${DIR_NAME}/ut61e-gui" "dist/${DIR_NAME}/ut61e-cli"
+          cp README.md README_EN.md LICENSE "dist/${DIR_NAME}/"
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            mkdir -p "dist/${DIR_NAME}/udev"
+            cp udev/70-ut61e-pin-prober.rules "dist/${DIR_NAME}/udev/"
+          fi
+          tar -C dist -czf "dist/${DIR_NAME}.tar.gz" "${DIR_NAME}"
+
+      - name: Upload release archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.asset_os }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: release-assets
+        run: |
+          sha256sum *.zip *.tar.gz > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-assets/*.zip
+            release-assets/*.tar.gz
+            release-assets/SHA256SUMS.txt

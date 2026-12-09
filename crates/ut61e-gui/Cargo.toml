@@ -1,0 +1,18 @@
+[package]
+name = "ut61e-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "ut61e-gui"
+path = "src/main.rs"
+
+[dependencies]
+ut61e-core = { path = "../ut61e-core" }
+eframe.workspace = true
+egui.workspace = true
+rfd.workspace = true
+chrono.workspace = true
